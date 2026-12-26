@@ -46,7 +46,7 @@ depth = rig.read()["depth"]             # GPU tensor (N, H, W)，單位公尺
 
 - `data` 可以是 `"rgb"`、`"depth"` 或 `("rgb", "depth")`。用不到彩色就不要加，會快很多。
 - 彩色可加 `quality="fast"` 再快一倍，但**光影會明顯不同**，不要和一般畫質的訓練資料混用。
-- 同一個 rig 的相機解析度要相同。渲染設定是全域的，只開深度 rig 時，視窗畫面也會受影響。
+- 同一個 rig 的相機解析度要相同。焦距等鏡頭設定可以不同，但相同時較快。渲染設定是全域的，只開深度 rig 時，視窗畫面也會受影響。
 - 算點雲需要的相機內參：`ia.intrinsics("/World/Cam0", (640, 480))`
 
 **3. 運算**：第一次呼叫時自動挑選，之後直接用
@@ -73,6 +73,18 @@ with acc.frame_store(10_000, (240, 320, 3)) as store:
 ```
 
 store 用完就會清除，不是存檔用的。
+
+**5. Isaac Lab**
+
+```python
+app = AppLauncher(headless=True, enable_cameras=True).app
+ia.stop_viewport()                      # 無視窗也會偷畫一個 1280×720 畫面，關掉它
+
+cfg.sim.physics = PhysxCfg(**ia.physx_buffers(num_envs))   # 只影響 GPU 物理的顯存
+cfg.sim.device = "cpu"                  # 環境少時，CPU 物理可能快很多，請兩種都量
+```
+
+`PhysxCfg` 來自 `isaaclab_physx.physics`。緩衝區太小時 PhysX 會在 log 印出錯誤並漏掉碰撞，改場景後請檢查一次，不夠就加大 `contacts_per_env`。
 
 **指令**（以 `D:\isaacsim` 為例）
 
@@ -122,6 +134,32 @@ RTX 4050 Laptop 6GB、i9-13900H、16GB RAM、Windows 11、Isaac Sim 6.1。時間
 
 這是只有方塊的簡單場景。場景越複雜、物理運算越多，倍率會不同，請用自己的場景量。
 
+**Isaac Lab**（兩支 SO-101 手臂、3 台 320×240 相機，每個控制步的平均時間）
+
+| 設定 | 1 個環境 | 16 個環境 | 16 個環境的整機顯存 |
+|---|---:|---:|---:|
+| 預設：GPU 物理、每台相機各自渲染（頭尾各測一次） | 63.0 / 61.4 ms | 151 / 160 ms | 5.9 / 6.1 GB |
+| CPU 物理 + `CameraRig` + `stop_viewport` | 22.3 ms | 125 ms | 3.9 GB |
+| 同上，`quality="fast"` | 22.2 ms | 33.8 ms | 2.9 GB |
+| 同上，只要深度 | 18.9 ms | 29.8 ms | 2.9 GB |
+
+同一場景不開相機，只比物理（中位數，GPU 已用 `physx_buffers`）：
+
+| 環境數 | CPU 物理 ms | GPU 物理 ms |
+|---:|---:|---:|
+| 1 | **4.5** | 35.2 |
+| 16 | **6.5** | 36.6 |
+| 64 | **10.0** | 38.0 |
+| 256 | **26.5** | 39.7 |
+
+GPU 物理的時間幾乎不隨環境數增加，所以環境更多時會反過來由 GPU 勝出。
+
+**會讓畫面變舊的設定**（移動一個物體，看舊畫面殘留多少）
+
+- 一般畫質在移動後第一張約殘留 9–16%，之後幾張才消失。`quality="fast"` 第一張就幾乎乾淨（2% 以下）。
+- DLSS 效能模式較快，但殘影嚴重，不建議用在會動的場景。
+- `/app/hydraEngine/waitIdle=false` 會讓影像固定晚一步，速度也沒有明顯變快。
+
 **同一個運算，不同情況的最佳選擇**（`python -m isaac_accel tune`）
 
 | 工作 | 資料在 CPU | 資料在 GPU |
@@ -141,6 +179,7 @@ RTX 4050 Laptop 6GB、i9-13900H、16GB RAM、Windows 11、Isaac Sim 6.1。時間
 
 以下是在 Isaac Sim 6.1 自己寫相機程式時會遇到的問題，`CameraRig` 已經處理：
 
+- **不同鏡頭的相機拼在一起，內參全錯**：Isaac Sim 會把第一台的鏡頭套用到整張拼貼影像，而且不會報錯。v0.2.0 的 `CameraRig` 也有這個問題，請更新。
 - **彩色全黑**：在預設渲染器下寫入 `/rtx/minimal/mode`，即使是 0 也會這樣。
 - **讀到別台相機的畫面**：銷毀 render product 後用同名重建會沿用舊相機，請每次給不同的 `name`。
 - **深度全是無限遠，或彩色全白**：還沒畫過任何彩色畫面，就關閉彩色渲染。

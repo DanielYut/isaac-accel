@@ -156,5 +156,15 @@ class StoreTest(Base):
                     self.assertEqual(s.place, expect)
 
 
+class PhysxBuffersTest(unittest.TestCase):
+    def test_sizes(self):
+        for n in (1, 3, 64, 4096):
+            b = ia.physx_buffers(n)
+            self.assertTrue(all(v & (v - 1) == 0 for v in b.values()))  # powers of two
+            self.assertGreaterEqual(b["gpu_max_rigid_contact_count"], n * 2048)
+        with self.assertRaises(ValueError):
+            ia.physx_buffers(0)
+
+
 if __name__ == "__main__":
     unittest.main()
