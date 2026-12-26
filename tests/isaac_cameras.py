@@ -102,6 +102,23 @@ updates()
 r, g, b = rig.read()["rgb"][0, H // 2, W // 2].tolist()
 check("fast color", r > 60 and r > 2 * g, f"rgb {(r, g, b)}")
 rig.close()
+# Isaac Sim draws a whole tiled image with the first camera's lens, so mixed lenses need separate images.
+mixed = []
+for i, focal in enumerate((50.0, 25.0, 50.0, 25.0)):
+    c = UsdGeom.Camera.Define(stage, f"/World/Lens{i}")
+    c.AddTranslateOp().Set(Gf.Vec3d(0, 0, 6.0 + i))
+    c.CreateFocalLengthAttr(focal)
+    c.CreateClippingRangeAttr(Gf.Vec2f(0.01, 1000))
+    mixed.append(f"/World/Lens{i}")
+rig = ia.CameraRig(mixed, (W, H), data="depth")
+updates()
+d = rig.read()["depth"]
+seen, want = [], []
+for i, c in enumerate(mixed):
+    seen.append(int(((d[i, H // 2] - (5.0 + i)).abs() < 1e-3).sum()))
+    want.append(ia.intrinsics(c, (W, H))["fx"] / (5.0 + i))  # pixels across the 1 m box
+check("mixed lenses keep their own zoom", all(abs(s - w) <= 2 for s, w in zip(seen, want)), f"{seen} px, expected {[round(w) for w in want]}")
+rig.close()
 for bad in (dict(cameras=[], size=(W, H)), dict(cameras=["/World/Red"], size=(W, H)), dict(cameras=cams, size=(W, H), data="x")):
     try:
         ia.CameraRig(**bad)

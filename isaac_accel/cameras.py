@@ -45,8 +45,17 @@ def _warm_up(camera):
     _warm = True
 
 
+def _lens(cam):
+    names = ("focalLength", "horizontalAperture", "verticalAperture", "horizontalApertureOffset", "verticalApertureOffset",
+             "clippingRange", "projection")
+    return tuple(str(cam.GetPrim().GetAttribute(n).Get()) for n in names)
+
+
 class CameraRig:
-    """Render same-sized cameras as one tiled image and read them on the GPU.
+    """Render same-sized cameras as tiled images and read them on the GPU.
+
+    Cameras with equal lens settings share one image, because Isaac Sim draws a whole
+    tiled image with its first camera's lens. Fewer different lenses are faster.
 
     cameras: USD prim paths.
     data: any of "rgb" and "depth". Depth alone is much faster, since no color is computed.
@@ -78,13 +87,20 @@ class CameraRig:
         _warm_up(self.cameras[0])
         _RIGS.append(self)
         _apply_settings()
+        groups = {}
+        for i, c in enumerate(self.cameras):
+            groups.setdefault(_lens(UsdGeom.Camera(stage.GetPrimAtPath(c))), []).append(i)
+        self._tiles = [self._open(rep, ids) for ids in groups.values()]
+
+    def _open(self, rep, ids):
         # A reused product name keeps showing the previous product's cameras, so never reuse one.
-        self._product = rep.create.render_product_tiled(
-            cameras=self.cameras, tile_resolution=(self.width, self.height), name=f"isaac_accel_rig_{next(_IDS)}")
-        self._annotators = {}
+        product = rep.create.render_product_tiled(cameras=[self.cameras[i] for i in ids],
+                                                  tile_resolution=(self.width, self.height), name=f"isaac_accel_rig_{next(_IDS)}")
+        annotators = {}
         for d in self.data:
-            self._annotators[d] = rep.AnnotatorRegistry.get_annotator(_ANNOTATORS[d], device="cuda", do_array_copy=False)
-            self._annotators[d].attach(self._product)
+            annotators[d] = rep.AnnotatorRegistry.get_annotator(_ANNOTATORS[d], device="cuda", do_array_copy=False)
+            annotators[d].attach(product)
+        return ids, product, annotators
 
     def read(self):
         """Latest frames as CUDA tensors: "rgb" uint8 (N, H, W, 3), "depth" float32 [m] (N, H, W).
@@ -93,29 +109,39 @@ class CameraRig:
         As with any Isaac Sim camera, a change in the scene shows up after the second update.
         Pixels that see nothing have infinite depth.
         """
+        out = {}
+        for d in self.data:
+            parts = [self._read_tiles(ids, annotators[d], d) for ids, _, annotators in self._tiles]
+            if len(parts) == 1:
+                out[d] = parts[0].clone(memory_format=torch.contiguous_format)
+                continue
+            out[d] = parts[0].new_empty((len(self.cameras), *parts[0].shape[1:]))
+            for (ids, *_), x in zip(self._tiles, parts):
+                out[d][ids] = x
+        return out
+
+    def _read_tiles(self, ids, annotator, d):
         import warp as wp
 
-        out = {}
-        for d, ann in self._annotators.items():
-            raw = ann.get_data()
-            if raw is None or 0 in raw.shape:
-                raise RuntimeError("no camera data yet: start the timeline with "
-                                   "omni.timeline.get_timeline_interface().play() and call app.update() a few times")
-            x = wp.to_torch(raw)
-            x = x.reshape(x.shape[0], x.shape[1], -1)
-            rows, cols = x.shape[0] // self.height, x.shape[1] // self.width
-            if rows * cols < len(self.cameras):
-                raise RuntimeError(f"unexpected tiled image {tuple(x.shape)} for {len(self.cameras)} cameras")
-            x = x[..., :3] if d == "rgb" else x[..., :1]
-            x = x.reshape(rows, self.height, cols, self.width, -1).transpose(1, 2).flatten(0, 1)[:len(self.cameras)]
-            out[d] = (x if d == "rgb" else x[..., 0]).clone(memory_format=torch.contiguous_format)
-        return out
+        raw = annotator.get_data()
+        if raw is None or 0 in raw.shape:
+            raise RuntimeError("no camera data yet: start the timeline with "
+                               "omni.timeline.get_timeline_interface().play() and call app.update() a few times")
+        x = wp.to_torch(raw)
+        x = x.reshape(x.shape[0], x.shape[1], -1)
+        rows, cols = x.shape[0] // self.height, x.shape[1] // self.width
+        if rows * cols < len(ids):
+            raise RuntimeError(f"unexpected tiled image {tuple(x.shape)} for {len(ids)} cameras")
+        x = x[..., :3] if d == "rgb" else x[..., :1]
+        x = x.reshape(rows, self.height, cols, self.width, -1).transpose(1, 2).flatten(0, 1)[:len(ids)]
+        return x if d == "rgb" else x[..., 0]
 
     def close(self):
         if self in _RIGS:
-            for ann in self._annotators.values():
-                ann.detach()
-            self._product.destroy()
+            for _, product, annotators in self._tiles:
+                for ann in annotators.values():
+                    ann.detach()
+                product.destroy()
             _RIGS.remove(self)
             _apply_settings()
 
