@@ -1,0 +1,57 @@
+{
+ "shape": [
+  1000,
+  240,
+  320,
+  3
+ ],
+ "batch": 64,
+ "iters": 60,
+ "rows": [
+  {
+   "method": "float32 in RAM",
+   "ram_mb": 1091,
+   "batch_ms_median": 18.6,
+   "batch_ms_p95": 19.75,
+   "cpu_ms_per_batch": 18.5,
+   "gpu_peak_mb": 56,
+   "checksum": 0.50005
+  },
+  {
+   "method": "uint8, convert on CPU",
+   "ram_mb": 431,
+   "batch_ms_median": 23.96,
+   "batch_ms_p95": 25.7,
+   "cpu_ms_per_batch": 23.4,
+   "gpu_peak_mb": 56,
+   "checksum": 0.50005
+  },
+  {
+   "method": "uint8, convert on GPU",
+   "ram_mb": 480,
+   "batch_ms_median": 6.22,
+   "batch_ms_p95": 6.71,
+   "cpu_ms_per_batch": 6.0,
+   "gpu_peak_mb": 70,
+   "checksum": 0.50005
+  },
+  {
+   "method": "uint8 pinned, convert on GPU",
+   "ram_mb": 496,
+   "batch_ms_median": 4.03,
+   "batch_ms_p95": 4.27,
+   "cpu_ms_per_batch": 4.2,
+   "gpu_peak_mb": 70,
+   "checksum": 0.50005
+  },
+  {
+   "method": "uint8 memmap, convert on GPU",
+   "ram_mb": 260,
+   "batch_ms_median": 6.45,
+   "batch_ms_p95": 8.3,
+   "cpu_ms_per_batch": 6.8,
+   "gpu_peak_mb": 70,
+   "checksum": 0.50005
+  }
+ ]
+}

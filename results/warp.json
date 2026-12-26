@@ -1,0 +1,82 @@
+{
+ "info": {
+  "gpu": "NVIDIA GeForce RTX 4050 Laptop GPU",
+  "cpu": "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel",
+  "warp": "1.16.0",
+  "torch": "2.11.0+cu128",
+  "envs": 64,
+  "size": [
+   320,
+   240
+  ],
+  "rays": 65536,
+  "triangles": 8192,
+  "iters": 30
+ },
+ "rows": [
+  {
+   "test": "depth",
+   "method": "numpy",
+   "ms_median": 37.549,
+   "ms_p95": 38.508,
+   "max_error": 0.0,
+   "torch_extra_mb": 0.0
+  },
+  {
+   "test": "depth",
+   "method": "torch cuda",
+   "ms_median": 2.528,
+   "ms_p95": 2.752,
+   "max_error": 2.384185791015625e-07,
+   "torch_extra_mb": 93.8
+  },
+  {
+   "test": "depth",
+   "method": "warp cpu",
+   "ms_median": 28.795,
+   "ms_p95": 29.752,
+   "max_error": 0.0,
+   "torch_extra_mb": 0.0
+  },
+  {
+   "test": "depth",
+   "method": "warp cuda, zero-copy",
+   "ms_median": 0.49,
+   "ms_p95": 0.596,
+   "max_error": 0.0,
+   "torch_extra_mb": 0.0
+  },
+  {
+   "test": "depth",
+   "method": "warp cuda, via CPU",
+   "ms_median": 16.193,
+   "ms_p95": 17.656,
+   "max_error": 0.0,
+   "torch_extra_mb": 0.0
+  },
+  {
+   "test": "raycast",
+   "method": "torch cuda, brute force",
+   "ms_median": 993.169,
+   "ms_p95": 993.455,
+   "max_error": 0.0,
+   "torch_extra_mb": 552.4
+  },
+  {
+   "test": "raycast",
+   "method": "warp cpu",
+   "ms_median": 27.898,
+   "ms_p95": 28.528,
+   "max_error": 1.430511474609375e-06,
+   "torch_extra_mb": 0.0
+  },
+  {
+   "test": "raycast",
+   "method": "warp cuda",
+   "ms_median": 0.499,
+   "ms_p95": 0.605,
+   "max_error": 1.430511474609375e-06,
+   "torch_extra_mb": 0.0
+  }
+ ]
+}
