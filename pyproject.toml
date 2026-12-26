@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "isaac-accel"
+version = "0.1.0"
+description = "Picks the fastest correct implementation for your computer, for Isaac Sim projects"
+readme = "README.md"
+requires-python = ">=3.10"
+# torch and warp-lang are left out on purpose: Isaac Sim ships matching CUDA builds
+# and pip could replace them with others.
+dependencies = ["numpy", "psutil"]
+
+[tool.setuptools.packages.find]
+include = ["isaac_accel*"]

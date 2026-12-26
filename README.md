@@ -1,69 +1,125 @@
 # isaac-accel
 
-測試 [NVIDIA Warp](https://github.com/NVIDIA/warp) 能替 Isaac Sim 類的工作省下多少 CPU、GPU 和 RAM。
-目前是獨立的微基準測試，不會啟動 Isaac Sim，也不代表整個模擬會有同樣的加速倍率。
+讓 Isaac Sim 專案**依照每台電腦自動選最快的寫法**。
 
-## 執行
+它會偵測 CPU、GPU、RAM，用你實際的資料試跑每種寫法，核對答案後選最快的，並記住結果。
+換一台電腦會自動重新選。沒有 NVIDIA GPU 時會改用 CPU。
 
-使用 Isaac Sim 內建的 Python，不用另外安裝套件（Windows）：
+## 安裝
 
-```bat
-D:\isaacsim\python.bat bench_warp.py   --out results\warp.json
-D:\isaacsim\python.bat bench_memory.py --out results\memory.json
+需要先裝好 Isaac Sim（在 Windows 11 + Isaac Sim 6.1 測試過）。
+
+**Windows**
+
+1. 按 GitHub 頁面上的 **Code → Download ZIP**，解壓縮。
+2. 雙擊 `install.bat`。它會找到 Isaac Sim、安裝，並測量你的電腦（不到一分鐘）。
+
+找不到 Isaac Sim 時會請你輸入路徑，也可以直接指定：`install.bat D:\isaacsim`
+
+**Linux**（尚未實機測試）：`./install.sh /path/to/isaacsim`
+
+安裝只會加入這個套件，不會更動 Isaac Sim 的 torch、Warp 或 NumPy。
+移除：`D:\isaacsim\python.bat -m pip uninstall isaac-accel`
+
+## 使用
+
+**1. 啟動設定**：改這一行效果最大
+
+```python
+import isaac_accel as ia
+from isaacsim import SimulationApp
+
+app = SimulationApp(ia.launch_config(ia.detect()))
 ```
 
-請換成自己的 Isaac Sim 路徑。用一般 Python 則需要 `numpy`、`warp-lang`、`psutil` 和 CUDA 版 `torch`。
-兩支會共用 GPU，不要同時執行。環境數、解析度等參數見 `--help`。
+這是無視窗模式，會關掉沒人看的主視窗渲染和幀率上限。需要視窗時用 `launch_config(ia.detect(), headless=False)`。
 
-## 結果
+**2. 運算**：第一次呼叫時自動挑選，之後直接用
 
-RTX 4050 Laptop 6GB、i9-13900H、16GB RAM、Windows 11、Isaac Sim 6.1、Warp 1.16.0、torch 2.11.0+cu128。
-時間為中位數，每種寫法都先核對答案才計時。
+```python
+acc = ia.Accelerator()
 
-### 運算（`bench_warp.py`）
+to_points = acc.op("depth_to_points", fx=640, fy=640, cx=320, cy=240)
+points = to_points(depth)               # (N, H, W) 公尺 -> (N, H, W, 3)
 
-深度圖轉點雲，64 個環境，每張 320×240：
+lidar = acc.op("raycast", points=vertices, triangles=faces, max_dist=30.0)
+distance = lidar(origins, directions)   # 兩者皆 (N, 3)，方向為單位向量
+```
 
-| 寫法 | 每次 ms |
-|---|---:|
-| NumPy | 37.5 |
-| Warp CPU | 28.8 |
-| Warp CUDA，每次經過 CPU 來回 | 16.2 |
-| torch CUDA | 2.5 |
-| **Warp CUDA，資料留在 GPU** | **0.49** |
+NumPy 進就 NumPy 出，GPU tensor 進就 GPU tensor 出。要指定輸出位置可加 `out="cuda"` 或 `out="cpu"`。
 
-LiDAR raycast，65,536 條光線對 8,192 個三角形：
+**3. 影像儲存**：依剩餘空間自動放 VRAM、RAM 或硬碟
 
-| 寫法 | 每次 ms |
-|---|---:|
-| torch CUDA，暴力法 | 993 |
-| Warp CPU，BVH | 27.9 |
-| **Warp CUDA，BVH** | **0.50** |
+```python
+with acc.frame_store(10_000, (240, 320, 3)) as store:
+    store.append(images)                # uint8 (N, 240, 320, 3)
+    batch = store.batch([5, 42, 7])     # float32，0 到 1
+    print(store.place)                  # "vram"、"ram" 或 "disk"
+```
 
-- 同一個 GPU kernel，資料多繞 CPU 一趟就慢約 33 倍。
-- torch 暴力法慢，主要是因為沒有 BVH，是演算法差異，不能當成 Warp 與 torch 的速度比。
-- Warp 的輸出 buffer 事先配置並重複使用，torch 的寫法則每次重新配置。
-- JSON 裡的 `torch_extra_mb` 只計 torch 每次呼叫額外配置的顯存，**不含** Warp 自己的 buffer 和 BVH。
+store 用完就會清除，不是存檔用的。
 
-### 記憶體（`bench_memory.py`）
+**指令**（以 `D:\isaacsim` 為例）
 
-1,000 張 320×240 RGB 影像，每批隨機取 64 張送上 GPU：
+```bat
+D:\isaacsim\python.bat -m isaac_accel info
+D:\isaacsim\python.bat -m isaac_accel tune
+```
 
-| 寫法 | RAM MB | 每批 ms | 每批 CPU ms | GPU 峰值 MB |
-|---|---:|---:|---:|---:|
-| float32 放 RAM | 1091 | 18.6 | 18.5 | 56 |
-| uint8，CPU 轉換 | 431 | 24.0 | 23.4 | 56 |
-| uint8，GPU 轉換 | 480 | 6.2 | 6.0 | 70 |
-| **uint8 + pinned buffer，GPU 轉換** | 496 | **4.0** | **4.2** | 70 |
-| uint8 memmap，GPU 轉換 | **260** | 6.5 | 6.8 | 70 |
+`info` 顯示硬體，`tune` 重新測量。結果存在使用者資料夾的 `.isaac_accel`。
 
-- RAM 是程序的 private memory 增量，包含 CUDA 傳輸等固定開銷，不含 memmap 的檔案快取。
-- memmap 是在檔案已進快取時量的。資料大於可用 RAM 時會受硬碟速度限制。
+## 加入自己的寫法
 
-## 可以直接套用的做法
+```python
+@ia.register("my_op", "numpy", "cpu")       # 第一個是標準答案，寫最簡單的 CPU 版
+def make(scale):
+    return lambda x: x * scale
 
-1. 資料留在 GPU，用 `wp.from_torch` / `wp.to_torch` 共用記憶體，避免在迴圈裡呼叫 `.cpu()` 或 `.numpy()`。
-2. 輸出 buffer 只配置一次，之後重複使用。
-3. 影像存成 `uint8`，送上 GPU 後才轉成浮點數。
-4. RAM 夠就用 pinned buffer，不夠就用 memmap。
-   重複使用同一塊 pinned buffer 時，要等前一次傳輸完成才能覆寫。
+@ia.register("my_op", "torch-cuda", "cuda") # 會收到 GPU tensor
+def make(scale):
+    return lambda x: x * scale
+
+result = acc.op("my_op", scale=2.0)(data)
+```
+
+答案和第一個不同、執行失敗，或顯存不夠（有提供 `vram` 估算時）的寫法都不會被選用。
+修改既有寫法後請刪掉 `.isaac_accel` 資料夾，否則會沿用舊的選擇。
+
+## 實測
+
+RTX 4050 Laptop 6GB、i9-13900H、16GB RAM、Windows 11、Isaac Sim 6.1。時間皆為中位數。
+
+**Isaac Sim 整體**（`examples/isaac_depth_camera.py`，2 台 640×480 深度相機轉點雲）
+
+| 設定 | 每幀 ms | 每幀 CPU ms |
+|---|---:|---:|
+| 預設啟動 + NumPy | 32.5 | 79.1 |
+| `launch_config` + NumPy | 21.2 | 59.8 |
+| **`launch_config` + 自動挑選** | **20.0** | **55.8** |
+| 預設啟動 + NumPy（最後重測） | 32.4 | 77.0 |
+
+整體約快 1.6 倍，大部分來自啟動設定。這個場景的時間主要花在渲染，所以點雲運算再快，對整體幫助也有限。
+
+**同一個運算，不同情況的最佳選擇**（`python -m isaac_accel tune`）
+
+| 工作 | 資料在 CPU | 資料在 GPU |
+|---|---|---|
+| 深度圖 1 張 64×48 | NumPy | Warp CUDA |
+| 深度圖 1 張 640×480 | torch CPU | Warp CUDA |
+| 深度圖 64 張 320×240 | Warp CUDA | Warp CUDA |
+| raycast 16 條 | Warp CPU | Warp CUDA |
+| raycast 65,536 條 | Warp CUDA | Warp CUDA |
+
+更底層的比較在 `benchmarks/`：`bench_warp.py` 比運算，`bench_memory.py` 比 RAM 與傳輸，數據在 `results/`。
+
+## 常見問題
+
+- **相機資料是空的**：要先呼叫 `omni.timeline.get_timeline_interface().play()`。
+- **第一次呼叫比較慢**：正在測量，之後會直接用記住的選擇。
+- **Windows 顯存不足卻沒報錯**：系統可能改用一般 RAM，速度會大幅下降，請看 `info` 的剩餘 VRAM。
+
+## 測試
+
+```bat
+D:\isaacsim\python.bat -m unittest discover -s tests -t .
+```
