@@ -1,0 +1,13 @@
+{
+ "method": "plain",
+ "data": "depth",
+ "cameras": 4,
+ "size": [
+  640,
+  480
+ ],
+ "ms_median": 32.81,
+ "ms_p95": 35.64,
+ "gpu_used_mb": 2714,
+ "mean": 6.466
+}

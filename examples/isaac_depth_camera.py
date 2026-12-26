@@ -1,7 +1,7 @@
 """End-to-end test in Isaac Sim: depth cameras -> point clouds on the GPU.
 
 --launch   default: plain headless SimulationApp   tuned: isaac_accel.launch_config
---pipeline numpy: CPU readback, numpy, upload      auto:  isaac_accel picks
+--pipeline numpy: CPU readback, numpy, upload      auto:  CameraRig and isaac_accel's pick
 """
 import argparse
 import json
@@ -52,28 +52,30 @@ for i in range(100):
 
 w, h = a.size
 acc = ia.Accelerator()
-device = "cuda" if a.pipeline == "auto" and acc.hw.cuda else "cpu"
-annotators = []
 for k in range(a.cameras):
-    cam = rep.create.camera(position=(5 * np.cos(k), 5 * np.sin(k), 3), look_at=(0, 0, 0))
-    ann = rep.AnnotatorRegistry.get_annotator("distance_to_image_plane", device=device, do_array_copy=False)
-    ann.attach(rep.create.render_product(cam, (w, h)))
-    annotators.append(ann)
+    rep.create.camera(position=(5 * np.cos(k), 5 * np.sin(k), 3), look_at=(0, 0, 0))
+cameras = [str(p.GetPath()) for p in stage.Traverse() if p.IsA(UsdGeom.Camera) and "/Replicator" in str(p.GetPath())]
+if a.pipeline == "auto":
+    rig = ia.CameraRig(cameras, (w, h), data="depth")
+else:
+    annotators = []
+    for c in cameras:
+        ann = rep.AnnotatorRegistry.get_annotator("distance_to_image_plane", device="cpu", do_array_copy=False)
+        ann.attach(rep.create.render_product(c, (w, h)))
+        annotators.append(ann)
 omni.timeline.get_timeline_interface().play()  # annotators stay empty until the timeline plays
 
-k = dict(fx=w, fy=w, cx=w / 2, cy=h / 2)
+k = ia.intrinsics(cameras[0], (w, h))
 to_points = acc.op("depth_to_points", **k)
 u, v = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
 
 
 def process():
-    if device == "cuda":
-        depth = torch.stack([wp.to_torch(ann.get_data()).reshape(h, w) for ann in annotators])
-        return to_points(depth, out="cuda")
-    depth = np.stack([np.asarray(ann.get_data()).reshape(h, w) for ann in annotators])
     if a.pipeline == "auto":
-        return to_points(depth)
-    return torch.from_numpy(np.stack([(u - w / 2) * depth / w, (v - h / 2) * depth / w, depth], -1)).cuda()
+        return to_points(rig.read()["depth"], out="cuda")
+    depth = np.stack([np.asarray(ann.get_data()).reshape(h, w) for ann in annotators])
+    x, y = (u - k["cx"]) * depth / k["fx"], (v - k["cy"]) * depth / k["fy"]
+    return torch.from_numpy(np.stack([x, y, depth], -1).astype(np.float32)).cuda()
 
 
 def step(i):
@@ -98,7 +100,7 @@ for i in range(a.frames):
     t2 = time.perf_counter()
     frame.append(t2 - t0)
     work.append(t2 - t1)
-    if i % 20 == 0:
+    if i % max(1, a.frames // 10) == 0:
         z = pts[..., 2]
         means.append(float(z[torch.isfinite(z)].mean()))
 cpu1, wall = proc.cpu_times(), time.perf_counter() - wall0

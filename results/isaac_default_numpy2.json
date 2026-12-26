@@ -1,0 +1,17 @@
+{
+ "launch": "default",
+ "pipeline": "numpy",
+ "cameras": 4,
+ "size": [
+  640,
+  480
+ ],
+ "frame_ms": 49.57,
+ "frame_ms_p95": 54.35,
+ "process_ms": 27.99,
+ "cpu_ms_per_frame": 122.3,
+ "ram_mb": 3843,
+ "gpu_used_mb": 2780,
+ "mean_depth": 6.467,
+ "choice": []
+}

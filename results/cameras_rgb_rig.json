@@ -1,0 +1,13 @@
+{
+ "method": "rig",
+ "data": "rgb",
+ "cameras": 4,
+ "size": [
+  640,
+  480
+ ],
+ "ms_median": 22.69,
+ "ms_p95": 24.85,
+ "gpu_used_mb": 2707,
+ "mean": 90.218
+}

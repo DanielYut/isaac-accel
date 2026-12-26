@@ -1,0 +1,17 @@
+{
+ "launch": "tuned",
+ "pipeline": "numpy",
+ "cameras": 4,
+ "size": [
+  640,
+  480
+ ],
+ "frame_ms": 36.65,
+ "frame_ms_p95": 39.76,
+ "process_ms": 19.65,
+ "cpu_ms_per_frame": 88.2,
+ "ram_mb": 6540,
+ "gpu_used_mb": 2731,
+ "mean_depth": 6.467,
+ "choice": []
+}

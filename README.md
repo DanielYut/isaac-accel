@@ -23,7 +23,7 @@
 
 ## 使用
 
-**1. 啟動設定**：改這一行效果最大
+**1. 啟動設定**
 
 ```python
 import isaac_accel as ia
@@ -34,12 +34,27 @@ app = SimulationApp(ia.launch_config(ia.detect()))
 
 這是無視窗模式，會關掉沒人看的主視窗渲染和幀率上限。需要視窗時用 `launch_config(ia.detect(), headless=False)`。
 
-**2. 運算**：第一次呼叫時自動挑選，之後直接用
+**2. 相機**：多台相機時效果最大，只要深度時最明顯
+
+```python
+rig = ia.CameraRig(["/World/Cam0", "/World/Cam1"], (640, 480), data="depth")
+omni.timeline.get_timeline_interface().play()
+
+app.update()
+depth = rig.read()["depth"]             # GPU tensor (N, H, W)，單位公尺
+```
+
+- `data` 可以是 `"rgb"`、`"depth"` 或 `("rgb", "depth")`。用不到彩色就不要加，會快很多。
+- 彩色可加 `quality="fast"` 再快一倍，但**光影會明顯不同**，不要和一般畫質的訓練資料混用。
+- 同一個 rig 的相機解析度要相同。渲染設定是全域的，只開深度 rig 時，視窗畫面也會受影響。
+- 算點雲需要的相機內參：`ia.intrinsics("/World/Cam0", (640, 480))`
+
+**3. 運算**：第一次呼叫時自動挑選，之後直接用
 
 ```python
 acc = ia.Accelerator()
 
-to_points = acc.op("depth_to_points", fx=640, fy=640, cx=320, cy=240)
+to_points = acc.op("depth_to_points", **ia.intrinsics("/World/Cam0", (640, 480)))
 points = to_points(depth)               # (N, H, W) 公尺 -> (N, H, W, 3)
 
 lidar = acc.op("raycast", points=vertices, triangles=faces, max_dist=30.0)
@@ -48,7 +63,7 @@ distance = lidar(origins, directions)   # 兩者皆 (N, 3)，方向為單位向�
 
 NumPy 進就 NumPy 出，GPU tensor 進就 GPU tensor 出。要指定輸出位置可加 `out="cuda"` 或 `out="cpu"`。
 
-**3. 影像儲存**：依剩餘空間自動放 VRAM、RAM 或硬碟
+**4. 影像儲存**：依剩餘空間自動放 VRAM、RAM 或硬碟
 
 ```python
 with acc.frame_store(10_000, (240, 320, 3)) as store:
@@ -89,16 +104,23 @@ result = acc.op("my_op", scale=2.0)(data)
 
 RTX 4050 Laptop 6GB、i9-13900H、16GB RAM、Windows 11、Isaac Sim 6.1。時間皆為中位數。
 
-**Isaac Sim 整體**（`examples/isaac_depth_camera.py`，2 台 640×480 深度相機轉點雲）
+**Isaac Sim 整體**（`examples/isaac_depth_camera.py`，4 台 640×480 深度相機轉點雲）
 
 | 設定 | 每幀 ms | 每幀 CPU ms |
 |---|---:|---:|
-| 預設啟動 + NumPy | 32.5 | 79.1 |
-| `launch_config` + NumPy | 21.2 | 59.8 |
-| **`launch_config` + 自動挑選** | **20.0** | **55.8** |
-| 預設啟動 + NumPy（最後重測） | 32.4 | 77.0 |
+| 預設啟動 + NumPy（頭尾各測一次） | 47.2 / 49.6 | 112 / 122 |
+| `launch_config` + NumPy | 36.7 | 88 |
+| **`launch_config` + `CameraRig` + 自動挑選** | **11.5** | **34** |
 
-整體約快 1.6 倍，大部分來自啟動設定。這個場景的時間主要花在渲染，所以點雲運算再快，對整體幫助也有限。
+**只看相機**（`benchmarks/bench_cameras.py`，4 台 640×480，皆已用 `launch_config`）
+
+| 資料 | 一般寫法 ms | `CameraRig` ms | 畫面 |
+|---|---:|---:|---|
+| 深度 | 32.7 | **9.4** | 數值相同（差異約 0.001 mm） |
+| 彩色 | 32.5 | **22.7** | 幾乎相同 |
+| 彩色 `quality="fast"` | 32.5 | **10.4** | 光影明顯不同 |
+
+這是只有方塊的簡單場景。場景越複雜、物理運算越多，倍率會不同，請用自己的場景量。
 
 **同一個運算，不同情況的最佳選擇**（`python -m isaac_accel tune`）
 
@@ -110,11 +132,18 @@ RTX 4050 Laptop 6GB、i9-13900H、16GB RAM、Windows 11、Isaac Sim 6.1。時間
 | raycast 16 條 | Warp CPU | Warp CUDA |
 | raycast 65,536 條 | Warp CUDA | Warp CUDA |
 
-更底層的比較在 `benchmarks/`：`bench_warp.py` 比運算，`bench_memory.py` 比 RAM 與傳輸，數據在 `results/`。
+更底層的比較也在 `benchmarks/`：`bench_warp.py` 比運算，`bench_memory.py` 比 RAM 與傳輸，數據在 `results/`。
 
 ## 常見問題
 
 - **相機資料是空的**：要先呼叫 `omni.timeline.get_timeline_interface().play()`。
+- **物體移動了，畫面卻沒變**：Isaac Sim 的相機在第二次 `app.update()` 才會反映變化。
+
+以下是在 Isaac Sim 6.1 自己寫相機程式時會遇到的問題，`CameraRig` 已經處理：
+
+- **彩色全黑**：在預設渲染器下寫入 `/rtx/minimal/mode`，即使是 0 也會這樣。
+- **讀到別台相機的畫面**：銷毀 render product 後用同名重建會沿用舊相機，請每次給不同的 `name`。
+- **深度全是無限遠，或彩色全白**：還沒畫過任何彩色畫面，就關閉彩色渲染。
 - **第一次呼叫比較慢**：正在測量，之後會直接用記住的選擇。
 - **Windows 顯存不足卻沒報錯**：系統可能改用一般 RAM，速度會大幅下降，請看 `info` 的剩餘 VRAM。
 
@@ -122,4 +151,5 @@ RTX 4050 Laptop 6GB、i9-13900H、16GB RAM、Windows 11、Isaac Sim 6.1。時間
 
 ```bat
 D:\isaacsim\python.bat -m unittest discover -s tests -t .
+D:\isaacsim\python.bat tests\isaac_cameras.py
 ```

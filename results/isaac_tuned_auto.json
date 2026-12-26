@@ -1,0 +1,19 @@
+{
+ "launch": "tuned",
+ "pipeline": "auto",
+ "cameras": 4,
+ "size": [
+  640,
+  480
+ ],
+ "frame_ms": 11.47,
+ "frame_ms_p95": 13.21,
+ "process_ms": 1.91,
+ "cpu_ms_per_frame": 34.3,
+ "ram_mb": 6433,
+ "gpu_used_mb": 2337,
+ "mean_depth": 6.467,
+ "choice": [
+  "warp-cuda"
+ ]
+}
